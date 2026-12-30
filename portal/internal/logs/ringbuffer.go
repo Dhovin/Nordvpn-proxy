@@ -18,8 +18,9 @@ type Entry struct {
 }
 
 var (
-	tokenFlagRe = regexp.MustCompile(`(?i)(--token[=\s]+)\S+`)
-	apiKeyRe    = regexp.MustCompile(`nvpn_[0-9a-fA-F]{16,}`)
+	tokenFlagRe   = regexp.MustCompile(`(?i)(--token[=\s]+)\S+`)
+	apiKeyRe      = regexp.MustCompile(`nvpn_[0-9a-fA-F]{16,}`)
+	querySecretRe = regexp.MustCompile(`(?i)([?&](?:apikey|api_key|token|access_token|password|passwd|secret|auth)=)[^&\s]+`)
 )
 
 // RingBuffer stores the most recent log lines with secret scrubbing and SSE broadcast.
@@ -71,6 +72,7 @@ func (rb *RingBuffer) Redact(msg string) string {
 	}
 	out = tokenFlagRe.ReplaceAllString(out, `${1}[REDACTED]`)
 	out = apiKeyRe.ReplaceAllString(out, "nvpn_[REDACTED]")
+	out = querySecretRe.ReplaceAllString(out, `${1}[REDACTED]`)
 	return out
 }
 

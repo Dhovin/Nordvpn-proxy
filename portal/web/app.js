@@ -203,11 +203,12 @@
     const s = snap.settings || {};
     $('tgl-killswitch').checked = !!s.killswitch;
     $('tgl-tpl').checked = !!s.threat_protection_lite;
-    $('tgl-obfuscate').checked = !!s.obfuscate;
+    $('tgl-pq').checked = !!s.post_quantum;
 
     // Auto-update status (don't overwrite form inputs while user is editing them)
     const au = snap.auto_update || {};
-    $('update-status-text').textContent = `NordVPN ${au.installed_version || 'Unknown'} · ${au.status_summary || ''}`;
+    const rawVer = (au.installed_version || 'Unknown').replace(/^NordVPN Version\s+/i, '');
+    $('update-status-text').textContent = `NordVPN ${rawVer} · ${au.status_summary || ''}`;
     if (au.updating) {
       setBadge($('update-badge'), 'Updating', 'warn');
     } else if (au.update_available && !au.traffic_idle && au.policy && au.policy.postpone_active && au.within_window) {

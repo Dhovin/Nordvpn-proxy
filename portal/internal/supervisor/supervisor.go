@@ -613,10 +613,12 @@ func (s *Supervisor) ensureNordDaemon(ctx context.Context) {
 
 func (s *Supervisor) reapplyProtectionAndWhitelists(ctx context.Context) {
 	runner := s.vpn.Runner()
+	if _, err := runner.Run(ctx, "nordvpn", "set", "protocol", "nordlynx"); err != nil {
+		_, _ = runner.Run(ctx, "nordvpn", "set", "technology", "nordlynx")
+	}
 	cmds := [][]string{
 		{"nordvpn", "set", "dns", "off"},
 		{"nordvpn", "set", "ipv6", "off"},
-		{"nordvpn", "set", "technology", "nordlynx"},
 		{"nordvpn", "set", "killswitch", "on"},
 		{"nordvpn", "set", "lan-discovery", "on"},
 	}
@@ -630,16 +632,22 @@ func (s *Supervisor) reapplyProtectionAndWhitelists(ctx context.Context) {
 		_, _ = runner.Run(ctx, "nordvpn", "login", "--token", s.cfg.NordVPNToken)
 	}
 
-	_, _ = runner.Run(ctx, "nordvpn", "whitelist", "add", "subnet", "127.0.0.1/32")
+	addAllowlist := func(kind, val string) {
+		if _, err := runner.Run(ctx, "nordvpn", "allowlist", "add", kind, val); err != nil {
+			_, _ = runner.Run(ctx, "nordvpn", "whitelist", "add", kind, val)
+		}
+	}
+
+	addAllowlist("subnet", "127.0.0.1/32")
 	for _, cidr := range s.cfg.Networks {
 		cidr = strings.TrimSpace(cidr)
 		if cidr != "" {
-			_, _ = runner.Run(ctx, "nordvpn", "whitelist", "add", "subnet", cidr)
+			addAllowlist("subnet", cidr)
 		}
 	}
 	for _, port := range []string{"1080", "8118", s.cfg.WebPort} {
 		if port != "" {
-			_, _ = runner.Run(ctx, "nordvpn", "whitelist", "add", "port", port)
+			addAllowlist("port", port)
 		}
 	}
 

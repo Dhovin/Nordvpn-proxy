@@ -76,7 +76,7 @@ Existing files in `/config` are never overwritten on upgrade.
 | `POST /api/v1/vpn/connect` | UI / API Key | Connect to `{ country, city, group, persist }`. |
 | `POST /api/v1/vpn/reconnect` | UI / API Key | Reconnect active target. |
 | `POST /api/v1/vpn/disconnect` | UI / API Key | Disconnect VPN (pauses watchdog until reconnect). |
-| `POST /api/v1/vpn/settings` | UI / API Key | Toggle `killswitch`, `threatprotectionlite`, `obfuscate`, or `lan-discovery`. |
+| `POST /api/v1/vpn/settings` | UI / API Key | Toggle `killswitch`, `threatprotectionlite` / `protection`, `post-quantum`, `obfuscate`, or `lan-discovery`. |
 | `POST /api/v1/proxies/restart` | UI / API Key | Restart `privoxy`, `gost`, or `all`. |
 | `GET /api/v1/autoupdate` / `PUT` | UI / API Key | View or update smart auto-update window & idle policy. |
 | `POST /api/v1/autoupdate/check` / `apply` | UI / API Key | Manually check for or trigger a leak-safe NordVPN upgrade. |

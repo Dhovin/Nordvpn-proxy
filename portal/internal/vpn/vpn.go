@@ -58,6 +58,7 @@ type Settings struct {
 	KillSwitch           bool     `json:"killswitch"`
 	ThreatProtectionLite bool     `json:"threat_protection_lite"`
 	Obfuscate            bool     `json:"obfuscate"`
+	PostQuantum          bool     `json:"post_quantum"`
 	IPv6                 bool     `json:"ipv6"`
 	LANDiscovery         bool     `json:"lan_discovery"`
 	DNS                  string   `json:"dns,omitempty"`
@@ -164,6 +165,19 @@ func (c *Client) UnlockResolv(ctx context.Context) {
 	_, _ = c.runner.Run(uCtx, "chattr", "-i", "/etc/resolv.conf")
 }
 
+// CleanVersion strips leading "NordVPN Version " prefix from `nordvpn --version`.
+func CleanVersion(raw string) string {
+	clean := CleanCLIOutput(raw)
+	if clean == "" {
+		return "Unknown"
+	}
+	lower := strings.ToLower(clean)
+	if strings.HasPrefix(lower, "nordvpn version ") {
+		return strings.TrimSpace(clean[len("nordvpn version "):])
+	}
+	return clean
+}
+
 // Version returns the installed NordVPN CLI version string.
 func (c *Client) Version(ctx context.Context) string {
 	vCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -172,11 +186,7 @@ func (c *Client) Version(ctx context.Context) string {
 	if err != nil {
 		return "Unknown"
 	}
-	clean := CleanCLIOutput(string(out))
-	if clean == "" {
-		return "Unknown"
-	}
-	return clean
+	return CleanVersion(string(out))
 }
 
 // ParseStatus parses output from `nordvpn status`.
@@ -272,8 +282,11 @@ func ParseSettings(raw string) Settings {
 			case "kill switch":
 				s.KillSwitch = vLower == "enabled"
 				section = ""
-			case "threat protection lite", "cybersec":
+			case "real-time protection", "threat protection lite", "cybersec":
 				s.ThreatProtectionLite = vLower == "enabled"
+				section = ""
+			case "post-quantum vpn", "post-quantum":
+				s.PostQuantum = vLower == "enabled"
 				section = ""
 			case "obfuscate":
 				s.Obfuscate = vLower == "enabled"
@@ -488,26 +501,30 @@ func (c *Client) SetSetting(ctx context.Context, setting string, enabled bool) (
 		val = "on"
 	}
 	var cmdName string
+	var fallbacks []string
 	switch setting {
 	case "killswitch":
 		cmdName = "killswitch"
-	case "threatprotectionlite", "threat-protection-lite", "tpl", "cybersec":
-		cmdName = "threat-protection-lite"
+	case "threatprotectionlite", "threat-protection-lite", "tpl", "cybersec", "protection", "real-time-protection":
+		cmdName = "protection"
+		fallbacks = []string{"threat-protection-lite", "threatprotectionlite", "cybersec"}
+	case "post-quantum", "post_quantum", "pq":
+		cmdName = "post-quantum"
+		fallbacks = []string{"pq"}
 	case "obfuscate":
 		cmdName = "obfuscate"
 	case "lan-discovery", "landiscovery":
 		cmdName = "lan-discovery"
 	default:
-		return "", errors.New("unsupported setting; allowed: killswitch, threatprotectionlite, obfuscate, lan-discovery")
+		return "", errors.New("unsupported setting; allowed: killswitch, threatprotectionlite/protection, post-quantum, obfuscate, lan-discovery")
 	}
 
 	sCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	out, err := c.runner.Run(sCtx, "nordvpn", "set", cmdName, val)
 	clean := CleanCLIOutput(string(out))
-	if err != nil && cmdName == "threat-protection-lite" {
-		// Older NordVPN CLI versions use `threatprotectionlite` or `cybersec`.
-		for _, alt := range []string{"threatprotectionlite", "cybersec"} {
+	if err != nil && len(fallbacks) > 0 {
+		for _, alt := range fallbacks {
 			altOut, altErr := c.runner.Run(sCtx, "nordvpn", "set", alt, val)
 			if altErr == nil {
 				return CleanCLIOutput(string(altOut)), nil

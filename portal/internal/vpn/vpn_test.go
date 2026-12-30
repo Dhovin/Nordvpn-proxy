@@ -48,6 +48,31 @@ Allowlisted ports:
 	if len(s.WhitelistedSubnets) != 2 || len(s.WhitelistedPorts) != 2 {
 		t.Fatalf("unexpected whitelists: %+v", s)
 	}
+
+	// NordVPN 6.2.1 format
+	rawV6 := `Protocol: NordLynx
+Firewall: enabled
+Kill Switch: enabled
+Real-time protection: enabled
+LAN Discovery: enabled
+Post-quantum VPN: enabled
+Allowlisted ports:
+         8118 (UDP|TCP)
+         1080 (UDP|TCP)
+Allowlisted subnets:
+	192.168.10.0/24
+	127.0.0.1/32
+`
+	s6 := ParseSettings(rawV6)
+	if !s6.KillSwitch || !s6.ThreatProtectionLite || !s6.PostQuantum || !s6.LANDiscovery {
+		t.Fatalf("unexpected 6.2.1 settings flags: %+v", s6)
+	}
+	if s6.Protocol != "NordLynx" || len(s6.WhitelistedPorts) != 2 || len(s6.WhitelistedSubnets) != 2 {
+		t.Fatalf("unexpected 6.2.1 settings details: %+v", s6)
+	}
+	if v := CleanVersion("NordVPN Version 6.2.1"); v != "6.2.1" {
+		t.Fatalf("expected CleanVersion to return 6.2.1, got %q", v)
+	}
 }
 
 func TestValidateIdentifierRejectsInjection(t *testing.T) {

@@ -197,13 +197,20 @@ func (s *Service) checkDaemon(ctx context.Context) CheckResult {
 			Details:   fmt.Sprintf("Server: %s", st.Hostname),
 		}
 	}
+	var detailParts []string
+	if st.Technology != "" {
+		detailParts = append(detailParts, "Technology: "+st.Technology)
+	}
+	if st.Protocol != "" {
+		detailParts = append(detailParts, "Protocol: "+st.Protocol)
+	}
 	return CheckResult{
 		ID:        "daemon",
 		Name:      "NordVPN Daemon & Account",
 		Status:    "pass",
 		LatencyMs: lat,
 		Summary:   fmt.Sprintf("Connected to %s (%s)", st.Hostname, st.Country),
-		Details:   fmt.Sprintf("Technology: %s | Protocol: %s", st.Technology, st.Protocol),
+		Details:   strings.Join(detailParts, " | "),
 	}
 }
 
@@ -364,9 +371,11 @@ func checkHTTPProxy(ctx context.Context, proxyURLStr, expectedExitIP string) (Ch
 	client := &http.Client{
 		Timeout: 8 * time.Second,
 		Transport: &http.Transport{
-			Proxy: http.ProxyURL(proxyURL),
+			Proxy:             http.ProxyURL(proxyURL),
+			DisableKeepAlives: true,
 		},
 	}
+	defer client.CloseIdleConnections()
 	start := time.Now()
 	ip, err := fetchExitIP(ctx, client)
 	lat := time.Since(start).Milliseconds()
@@ -400,11 +409,13 @@ func checkSOCKS5Proxy(ctx context.Context, proxyAddr, expectedExitIP string) (Ch
 	client := &http.Client{
 		Timeout: 8 * time.Second,
 		Transport: &http.Transport{
+			DisableKeepAlives: true,
 			DialContext: func(dCtx context.Context, network, addr string) (net.Conn, error) {
 				return DialSOCKS5H(dCtx, proxyAddr, addr)
 			},
 		},
 	}
+	defer client.CloseIdleConnections()
 	start := time.Now()
 	ip, err := fetchExitIP(ctx, client)
 	lat := time.Since(start).Milliseconds()
@@ -475,9 +486,15 @@ func checkKillswitch(s vpn.Settings) CheckResult {
 		status = "warn"
 		summary = "Killswitch is DISABLED"
 	}
-	details := fmt.Sprintf("Subnets: %s | Ports: %s",
-		strings.Join(s.WhitelistedSubnets, ", "),
-		strings.Join(s.WhitelistedPorts, ", "))
+	subnets := "None"
+	if len(s.WhitelistedSubnets) > 0 {
+		subnets = strings.Join(s.WhitelistedSubnets, ", ")
+	}
+	ports := "None"
+	if len(s.WhitelistedPorts) > 0 {
+		ports = strings.Join(s.WhitelistedPorts, ", ")
+	}
+	details := fmt.Sprintf("Subnets: %s | Ports: %s", subnets, ports)
 	return CheckResult{
 		ID:      "killswitch",
 		Name:    "Killswitch & Firewall Whitelists",

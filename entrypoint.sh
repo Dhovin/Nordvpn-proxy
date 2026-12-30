@@ -50,7 +50,7 @@ sleep 2
 echo "Applying Protection..."
 nordvpn set dns off || true
 nordvpn set ipv6 off || true
-nordvpn set technology nordlynx || true
+nordvpn set protocol nordlynx 2>/dev/null || nordvpn set technology nordlynx 2>/dev/null || true
 nordvpn set killswitch on || true
 nordvpn set lan-discovery on || true
 
@@ -61,23 +61,27 @@ echo "nameserver 103.86.99.100" >> /etc/resolv.conf
 echo "Logging in..."
 nordvpn login --token "$NORDVPN_TOKEN"
 
-# 5. SCOPED SUBNET & PORT WHITELISTING
-nordvpn whitelist add subnet 127.0.0.1/32 || true
+# 5. SCOPED SUBNET & PORT ALLOWLISTING (NordVPN 6.x uses `allowlist`; older versions use `whitelist`)
+add_allowlist() {
+    nordvpn allowlist add "$@" 2>/dev/null || nordvpn whitelist add "$@" 2>/dev/null || true
+}
+
+add_allowlist subnet 127.0.0.1/32
 
 # Always allow the container's own attached subnet(s) so Docker bridge/health/LAN routing works.
 DETECTED_SUBNETS=$(ip -o -f inet addr show scope global 2>/dev/null | awk '{print $4}')
 for s in $DETECTED_SUBNETS; do
-    nordvpn whitelist add subnet "$s" || true
+    add_allowlist subnet "$s"
 done
 
 IFS=',' read -ra ADDR <<< "$NETWORK_LIST"
 for i in "${ADDR[@]}"; do
-    [ -n "$i" ] && nordvpn whitelist add subnet "$i" || true
+    [ -n "$i" ] && add_allowlist subnet "$i" || true
 done
 
-nordvpn whitelist add port 1080 || true
-nordvpn whitelist add port 8118 || true
-nordvpn whitelist add port "$WEB_PORT" || true
+add_allowlist port 1080
+add_allowlist port 8118
+add_allowlist port "$WEB_PORT"
 
 # 6. CONFIGURATION INITIALIZATION (Preserves existing /config files)
 mkdir -p /config

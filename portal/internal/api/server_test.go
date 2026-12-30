@@ -103,3 +103,71 @@ func TestAPIKeyAuthFlowAndMetrics(t *testing.T) {
 		t.Fatalf("expected 403 Forbidden for API key accessing /api/v1/keys, got %d", mintRec.Code)
 	}
 }
+
+func TestPasswordOnlyWhenEnvSet(t *testing.T) {
+	newTestHandler := func(webUser, webPass string) http.Handler {
+		st, err := store.Open(filepath.Join(t.TempDir(), "portal.json"), store.EnvDefaults{})
+		if err != nil {
+			t.Fatalf("store.Open: %v", err)
+		}
+		logBuf := logs.NewRingBuffer(100, nil)
+		vpnClient := vpn.NewClient(vpn.ExecRunner{})
+		sup := supervisor.New(supervisor.Config{DefaultTarget: store.ConnectionTarget{Country: "Canada"}}, st, vpnClient, logBuf)
+		diagSvc := diagnostics.NewService(vpnClient, sup)
+		webFS := fstest.MapFS{
+			"index.html": {Data: []byte("<html>ok</html>")},
+			"styles.css": {Data: []byte("body{}")},
+			"app.js":     {Data: []byte("")},
+		}
+		return NewServer("v28", st, vpnClient, sup, diagSvc, logBuf, webFS, webUser, webPass).Handler()
+	}
+
+	// Whitespace-only WEB_PASS must NOT enable password login.
+	hBlank := newTestHandler("admin", "   ")
+	reqBlank := httptest.NewRequest(http.MethodGet, "/api/v1/auth/session", nil)
+	reqBlank.Header.Set("X-Portal-UI", "1")
+	recBlank := httptest.NewRecorder()
+	hBlank.ServeHTTP(recBlank, reqBlank)
+	if recBlank.Code != http.StatusOK {
+		t.Fatalf("expected 200 on session check, got %d", recBlank.Code)
+	}
+	var blankSess struct {
+		PasswordRequired bool `json:"password_required"`
+		Authenticated    bool `json:"authenticated"`
+	}
+	if err := json.Unmarshal(recBlank.Body.Bytes(), &blankSess); err != nil {
+		t.Fatalf("unmarshal blank session: %v", err)
+	}
+	if blankSess.PasswordRequired || !blankSess.Authenticated {
+		t.Fatalf("whitespace WEB_PASS should not require login: %+v", blankSess)
+	}
+
+	// Non-empty WEB_PASS MUST require login.
+	hSet := newTestHandler("admin", "secret")
+	reqSet := httptest.NewRequest(http.MethodGet, "/api/v1/auth/session", nil)
+	reqSet.Header.Set("X-Portal-UI", "1")
+	recSet := httptest.NewRecorder()
+	hSet.ServeHTTP(recSet, reqSet)
+	var setSess struct {
+		PasswordRequired bool `json:"password_required"`
+		Authenticated    bool `json:"authenticated"`
+	}
+	if err := json.Unmarshal(recSet.Body.Bytes(), &setSess); err != nil {
+		t.Fatalf("unmarshal set session: %v", err)
+	}
+	if !setSess.PasswordRequired || setSess.Authenticated {
+		t.Fatalf("expected password_required=true, authenticated=false; got %+v", setSess)
+	}
+
+	// Wrong password rejected; correct password accepted.
+	badLogin := httptest.NewRecorder()
+	hSet.ServeHTTP(badLogin, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"admin","password":"wrong"}`)))
+	if badLogin.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on wrong password, got %d", badLogin.Code)
+	}
+	goodLogin := httptest.NewRecorder()
+	hSet.ServeHTTP(goodLogin, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"username":"admin","password":"secret"}`)))
+	if goodLogin.Code != http.StatusOK {
+		t.Fatalf("expected 200 on correct password, got %d", goodLogin.Code)
+	}
+}

@@ -33,7 +33,7 @@ type authManager struct {
 func newAuthManager(webUser, webPass string) *authManager {
 	return &authManager{
 		webUser:  strings.TrimSpace(webUser),
-		webPass:  webPass,
+		webPass:  strings.TrimSpace(webPass),
 		sessions: make(map[string]time.Time),
 	}
 }

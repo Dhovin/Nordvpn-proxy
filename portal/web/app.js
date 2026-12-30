@@ -129,7 +129,16 @@
       renderStatus(snap);
     } catch (err) {
       if (err.status === 401) {
-        showLogin();
+        try {
+          const sess = await api('/api/v1/auth/session');
+          state.passwordRequired = !!sess.password_required;
+          state.authenticated = !!sess.authenticated;
+          if (state.passwordRequired && !state.authenticated) {
+            showLogin();
+          }
+        } catch {
+          showToast('Unable to refresh session.', 'error');
+        }
       }
     }
   }
@@ -681,6 +690,7 @@
 
   // ---- Auth / Init ----
   function showLogin() {
+    if (!state.passwordRequired) return;
     clearInterval(state.pollTimer);
     $('app-shell').hidden = true;
     $('login-screen').hidden = false;
@@ -732,7 +742,8 @@
         showApp();
       }
     } catch {
-      showLogin();
+      showApp();
+      showToast('Failed to reach portal API. Retrying…', 'error');
     }
   }
 

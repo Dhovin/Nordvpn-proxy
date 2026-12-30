@@ -1,5 +1,18 @@
 {
-    "ServeNodes": [
-        "socks5://:1080?udp=true"
+    "services": [
+        {
+            "name": "socks5-proxy",
+            "addr": ":1080",
+            "handler": {
+                "type": "socks5",
+                "metadata": {
+                    "udp": true,
+                    "udpBufferSize": 65535
+                }
+            },
+            "listener": {
+                "type": "tcp"
+            }
+        }
     ]
 }

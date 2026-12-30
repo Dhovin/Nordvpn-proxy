@@ -12,40 +12,34 @@ fi
 UMASK_SET=${UMASK:-022}
 umask "$UMASK_SET"
 
-# 2. IMMEDIATE HOST-LEVEL FIX
+# 2. IMMEDIATE HOST-LEVEL DNS UNLOCK
 chattr -i /etc/resolv.conf 2>/dev/null || true
 
-cleanup() {
-    echo "Container stopping, performing graceful disconnect..."
-    nordvpn disconnect 2>/dev/null || true
-    chattr -i /etc/resolv.conf 2>/dev/null || true
-    exit 0
-}
-trap cleanup SIGINT SIGTERM EXIT
-
+WEB_PORT="${WEB_PORT:-8080}"
+DEFAULT_NETWORKS="192.168.0.0/16,172.16.0.0/12,10.0.0.0/8"
+# Only fall back to all RFC1918 subnets when NETWORK is unset/empty.
+NETWORK_LIST=$(echo "${NETWORK:-$DEFAULT_NETWORKS}" | tr -d ' ')
 COUNTRY=${CONNECT:-Canada}
 GROUP=${GROUP:-""}
-NETWORK=$(echo "${NETWORK:-192.168.0.0/16,172.16.0.0/12,10.0.0.0/8}" | tr -d ' ')
 
-echo "--- NordVPN Docker Startup (v27 - Auto-Update Enhanced) ---"
+echo "--- NordVPN Docker Startup (v28 - Web Portal, Diagnostics API & Smart Auto-Update) ---"
 echo "Installed NordVPN Version: $(nordvpn --version 2>/dev/null || echo 'Unknown')"
 
-# 2. AUTO-UPDATE LOGIC (STARTUP)
+# 3. OPTIONAL STARTUP AUTO-UPDATE (safe before proxies launch)
 if [ "$AUTO_UPDATE" = "true" ]; then
     echo "Checking for NordVPN app updates..."
     apt-get update && apt-get install -y --only-upgrade --no-install-recommends nordvpn || echo "Update failed, continuing with current version."
     echo "Current NordVPN Version: $(nordvpn --version 2>/dev/null || echo 'Unknown')"
 fi
 
-# 3. DAEMON PREP
+# 4. DAEMON PREP
 rm -rf /run/nordvpn /var/run/nordvpn 2>/dev/null || true
 mkdir -p /run/nordvpn /var/run/nordvpn 2>/dev/null || true
 
-# Start daemon
 /usr/sbin/nordvpnd &
 
 echo "Waiting for NordVPN socket..."
-MAX_RETRIES=20
+MAX_RETRIES=25
 COUNT=0
 while [ ! -S /run/nordvpn/nordvpnd.sock ] && [ $COUNT -lt $MAX_RETRIES ]; do
     sleep 1
@@ -55,38 +49,38 @@ sleep 2
 
 echo "Applying Protection..."
 nordvpn set dns off || true
+nordvpn set ipv6 off || true
 nordvpn set technology nordlynx || true
 nordvpn set killswitch on || true
 nordvpn set lan-discovery on || true
 
-# Set DNS
+# Set private NordVPN DNS
 echo "nameserver 103.86.96.100" > /etc/resolv.conf
 echo "nameserver 103.86.99.100" >> /etc/resolv.conf
 
 echo "Logging in..."
 nordvpn login --token "$NORDVPN_TOKEN"
 
-# Whitelisting local networks and ports
+# 5. SCOPED SUBNET & PORT WHITELISTING
 nordvpn whitelist add subnet 127.0.0.1/32 || true
-nordvpn whitelist add subnet 172.16.0.0/12 || true 
-nordvpn whitelist add subnet 192.168.0.0/16 || true
-nordvpn whitelist add subnet 10.0.0.0/8 || true
-nordvpn whitelist add port 1080 || true
-nordvpn whitelist add port 8118 || true
 
-IFS=',' read -ra ADDR <<< "$NETWORK"
-for i in "${ADDR[@]}"; do
-    nordvpn whitelist add subnet "$i" || true
+# Always allow the container's own attached subnet(s) so Docker bridge/health/LAN routing works.
+DETECTED_SUBNETS=$(ip -o -f inet addr show scope global 2>/dev/null | awk '{print $4}')
+for s in $DETECTED_SUBNETS; do
+    nordvpn whitelist add subnet "$s" || true
 done
 
-# --- CONFIGURATION INITIALIZATION ---
-mkdir -p /config
+IFS=',' read -ra ADDR <<< "$NETWORK_LIST"
+for i in "${ADDR[@]}"; do
+    [ -n "$i" ] && nordvpn whitelist add subnet "$i" || true
+done
 
-# Ownership Fix (Optional PUID/PGID for Unraid/Linux permissions)
-if [ -n "$PUID" ] && [ -n "$PGID" ]; then
-    echo "Applying ownership (PUID: $PUID, PGID: $PGID) to /config..."
-    chown -R "$PUID:$PGID" /config
-fi
+nordvpn whitelist add port 1080 || true
+nordvpn whitelist add port 8118 || true
+nordvpn whitelist add port "$WEB_PORT" || true
+
+# 6. CONFIGURATION INITIALIZATION (Preserves existing /config files)
+mkdir -p /config
 
 # Privoxy Seed
 if [ ! -f /config/privoxy/config ]; then
@@ -95,41 +89,86 @@ if [ ! -f /config/privoxy/config ]; then
     cp -r /etc/privoxy/* /config/privoxy/
 fi
 
-# Gost Seed
+# Gost Seed (v3 schema for fresh installs; existing v2 configs are auto-bridged by nordvpn-portal)
 if [ ! -f /config/gost.json ]; then
-    echo "Seeding default Gost config..."
+    echo "Seeding default Gost v3 config..."
     if [ -f /etc/gost/gost.json ]; then
         cp /etc/gost/gost.json /config/gost.json
     else
         cat <<EOF > /config/gost.json
 {
-    "ServeNodes": [
-        "socks5://:1080?udp=true"
+    "services": [
+        {
+            "name": "socks5-proxy",
+            "addr": ":1080",
+            "handler": {
+                "type": "socks5",
+                "metadata": {
+                    "udp": true,
+                    "udpBufferSize": 65535
+                }
+            },
+            "listener": {
+                "type": "tcp"
+            }
+        }
     ]
 }
 EOF
     fi
 fi
 
-# Configure Privoxy (Applying dynamic network whitelists to the config in /config/privoxy)
-echo "Configuring Privoxy..."
+# Bound Privoxy logfile size on startup (rotate if > 5 MB)
+if [ -f /config/privoxy/logfile ]; then
+    LOG_SIZE=$(stat -c%s /config/privoxy/logfile 2>/dev/null || echo 0)
+    if [ "$LOG_SIZE" -gt 5242880 ]; then
+        echo "Rotating oversized /config/privoxy/logfile (${LOG_SIZE} bytes)..."
+        tail -n 1000 /config/privoxy/logfile > /config/privoxy/logfile.tmp && mv /config/privoxy/logfile.tmp /config/privoxy/logfile
+    fi
+fi
+
+# Configure Privoxy (Applying scoped permit-access rules to /config/privoxy/config)
+echo "Configuring Privoxy access rules..."
 sed -i '/^permit-access/d' /config/privoxy/config
 echo "permit-access 127.0.0.1" >> /config/privoxy/config
-echo "permit-access 172.16.0.0/12" >> /config/privoxy/config
-echo "permit-access 10.0.0.0/8" >> /config/privoxy/config
-echo "permit-access 192.168.0.0/16" >> /config/privoxy/config
+for s in $DETECTED_SUBNETS; do
+    echo "permit-access $s" >> /config/privoxy/config
+done
 for i in "${ADDR[@]}"; do
-    echo "permit-access $i" >> /config/privoxy/config
+    [ -n "$i" ] && echo "permit-access $i" >> /config/privoxy/config
 done
 
+# Apply PUID/PGID ownership & safe read permissions AFTER seeding and sed edits
+if [ -n "$PUID" ] && [ -n "$PGID" ]; then
+    echo "Applying ownership (PUID: $PUID, PGID: $PGID) to /config..."
+    chown -R "$PUID:$PGID" /config
+fi
+chmod a+rX /config /config/privoxy 2>/dev/null || true
+chmod a+r /config/privoxy/* 2>/dev/null || true
+
+# 7. INITIAL VPN CONNECT (Respects persisted override in /config/portal.json)
+SAVED_TARGET=$(/usr/local/bin/nordvpn-portal --print-connect-target 2>/dev/null || true)
+CONNECT_CITY=""
+if [ -n "$SAVED_TARGET" ]; then
+    IFS=$'\t' read -r SAVED_COUNTRY SAVED_CITY SAVED_GROUP <<< "$SAVED_TARGET"
+    [ -n "$SAVED_COUNTRY" ] && COUNTRY="$SAVED_COUNTRY"
+    CONNECT_CITY="$SAVED_CITY"
+    GROUP="$SAVED_GROUP"
+    echo "Using saved portal target: country=$COUNTRY city=${CONNECT_CITY:-any} group=${GROUP:-standard}"
+fi
+
 echo "Connecting to $COUNTRY..."
-if [ -n "$GROUP" ]; then
-    nordvpn connect "$COUNTRY" "$GROUP"
+if [ -n "$GROUP" ] && [ -n "$CONNECT_CITY" ]; then
+    nordvpn connect --group "$GROUP" "$COUNTRY" "$CONNECT_CITY" || nordvpn connect "$COUNTRY" "$CONNECT_CITY"
+elif [ -n "$GROUP" ]; then
+    nordvpn connect --group "$GROUP" "$COUNTRY" || nordvpn connect "$COUNTRY" "$GROUP"
+elif [ -n "$CONNECT_CITY" ]; then
+    nordvpn connect "$COUNTRY" "$CONNECT_CITY"
 else
     nordvpn connect "$COUNTRY"
 fi
 
-# Detect Interface
+# Detect VPN Interface
 VPN_IFACE=""
 COUNT=0
 while [ -z "$VPN_IFACE" ] && [ $COUNT -lt 30 ]; do
@@ -149,71 +188,5 @@ chattr -i /etc/resolv.conf 2>/dev/null || true
 echo "--- VPN Connected ($VPN_IFACE) ---"
 nordvpn status
 
-# Start Proxies
-echo "Starting Proxies..."
-privoxy --no-daemon /config/privoxy/config &
-
-# Start Gost (SOCKS5 with UDP support)
-echo "Starting SOCKS5 Proxy (Gost) on :1080 (TCP/UDP)..."
-if [ -f /config/gost.json ]; then
-    /usr/local/bin/gost -C /config/gost.json &
-else
-    /usr/local/bin/gost -L "socks5://:1080?udp=true" &
-fi
-
-# Verify it started
-sleep 5
-if pgrep gost > /dev/null; then
-    echo "SOCKS5 Proxy (Gost) started successfully."
-else
-    echo "ERROR: SOCKS5 Proxy (Gost) failed to start."
-fi
-
-echo "System Ready."
-
-# Monitor & Periodic Auto-Update
-AUTO_UPDATE_INTERVAL=${AUTO_UPDATE_INTERVAL:-86400} # Default: 24 hours (86400 seconds)
-LAST_UPDATE_CHECK=$(date +%s)
-
-while true; do
-    chattr -i /etc/resolv.conf 2>/dev/null || true
-    
-    # Periodic Runtime Auto-Update Check
-    NOW=$(date +%s)
-    if [ "$AUTO_UPDATE" = "true" ] && [ $((NOW - LAST_UPDATE_CHECK)) -ge $AUTO_UPDATE_INTERVAL ]; then
-        echo "Performing scheduled check for NordVPN updates..."
-        LAST_UPDATE_CHECK=$NOW
-        apt-get update >/dev/null 2>&1
-        UPGRADABLE=$(apt-get --just-print upgrade nordvpn 2>/dev/null | grep -i "Inst nordvpn")
-        if [ -n "$UPGRADABLE" ]; then
-            echo "New NordVPN version detected. Upgrading in background..."
-            nordvpn disconnect 2>/dev/null || true
-            pkill -f nordvpnd 2>/dev/null || true
-            apt-get install -y --only-upgrade --no-install-recommends nordvpn
-            /usr/sbin/nordvpnd &
-            sleep 3
-            if [ -n "$GROUP" ]; then
-                nordvpn connect "$COUNTRY" "$GROUP"
-            else
-                nordvpn connect "$COUNTRY"
-            fi
-            echo "NordVPN successfully upgraded to: $(nordvpn --version 2>/dev/null)"
-        else
-            echo "NordVPN is already up to date."
-        fi
-    fi
-
-    if ! ip addr show "$VPN_IFACE" > /dev/null 2>&1; then
-        echo "VPN Lost. Reconnecting..."
-        if [ -n "$GROUP" ]; then
-            nordvpn connect "$COUNTRY" "$GROUP"
-        else
-            nordvpn connect "$COUNTRY"
-        fi
-        sleep 10
-        chattr -i /etc/resolv.conf 2>/dev/null || true
-    fi
-    sleep 60 & wait $!
-done
-
-
+echo "Handing off supervision to nordvpn-portal on :${WEB_PORT}..."
+exec /usr/local/bin/nordvpn-portal

@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>NordVPN Proxy Portal</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="login-screen" class="login-screen" hidden>
+    <form id="login-form" class="card login-card">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1>NordVPN Proxy Portal</h1>
+          <p class="muted">Sign in to manage VPN connectivity and diagnostics.</p>
+        </div>
+      </div>
+      <label class="field">
+        <span>Username</span>
+        <input id="login-username" name="username" type="text" autocomplete="username" value="admin" required>
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <p id="login-error" class="form-error" role="alert" hidden></p>
+      <button type="submit" class="btn btn-primary">Sign In</button>
+    </form>
+  </div>
+
+  <div id="app-shell" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <div class="brand-title">
+              <h1>NordVPN Proxy</h1>
+              <span id="version-badge" class="badge badge-neutral">v28</span>
+            </div>
+            <p class="muted small" id="header-subline">Initializing tunnel status…</p>
+          </div>
+        </div>
+
+        <div class="header-status">
+          <div class="pill-group">
+            <span id="vpn-status-pill" class="status-pill" data-state="unknown">
+              <span class="dot" aria-hidden="true"></span>
+              <span id="vpn-status-label">Checking…</span>
+            </span>
+            <span id="exit-ip-pill" class="mono-pill" title="VPN exit IP">Exit IP: —</span>
+          </div>
+          <div class="header-actions">
+            <button id="btn-reconnect" type="button" class="btn btn-secondary">Reconnect</button>
+            <button id="btn-disconnect" type="button" class="btn btn-danger-outline">Disconnect</button>
+            <button id="btn-logout" type="button" class="btn btn-ghost" hidden>Sign out</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="tabs-bar">
+      <div class="tablist" role="tablist" aria-label="Portal sections">
+        <button type="button" role="tab" id="tab-overview" aria-selected="true">Overview &amp; Controls</button>
+        <button type="button" role="tab" id="tab-diagnostics" aria-selected="false">Diagnostics</button>
+        <button type="button" role="tab" id="tab-logs" aria-selected="false">Live Logs</button>
+        <button type="button" role="tab" id="tab-keys" aria-selected="false">API Keys &amp; Integrations</button>
+      </div>
+    </div>
+
+    <main class="container">
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+      <!-- TAB 1: Overview & Controls -->
+      <div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
+        <div class="panel-inner">
+          <section class="grid-3" aria-label="Service health">
+            <article class="card service-card">
+              <div class="card-head">
+                <h2>NordLynx Tunnel</h2>
+                <span id="card-vpn-badge" class="badge badge-neutral">—</span>
+              </div>
+              <dl class="meta-list">
+                <div><dt>Location</dt><dd id="vpn-location">—</dd></div>
+                <div><dt>Server</dt><dd id="vpn-hostname" class="mono">—</dd></div>
+                <div><dt>Interface / IP</dt><dd id="vpn-iface" class="mono">—</dd></div>
+                <div><dt>Uptime</dt><dd id="vpn-uptime">—</dd></div>
+              </dl>
+            </article>
+
+            <article class="card service-card">
+              <div class="card-head">
+                <h2>Privoxy HTTP</h2>
+                <span id="card-privoxy-badge" class="badge badge-neutral">—</span>
+              </div>
+              <dl class="meta-list">
+                <div><dt>Endpoint</dt><dd class="mono">:8118</dd></div>
+                <div><dt>PID</dt><dd id="privoxy-pid" class="mono">—</dd></div>
+                <div><dt>Restarts</dt><dd id="privoxy-restarts">0</dd></div>
+                <div><dt>Active Clients</dt><dd id="active-conns">0</dd></div>
+              </dl>
+              <div class="card-actions">
+                <button type="button" class="btn btn-sm btn-secondary" data-restart-proxy="privoxy">Restart Privoxy</button>
+              </div>
+            </article>
+
+            <article class="card service-card">
+              <div class="card-head">
+                <h2>Gost SOCKS5</h2>
+                <span id="card-gost-badge" class="badge badge-neutral">—</span>
+              </div>
+              <dl class="meta-list">
+                <div><dt>Endpoint</dt><dd class="mono">:1080 (TCP/UDP)</dd></div>
+                <div><dt>Config Mode</dt><dd id="gost-mode" class="mono">—</dd></div>
+                <div><dt>PID</dt><dd id="gost-pid" class="mono">—</dd></div>
+                <div><dt>Restarts</dt><dd id="gost-restarts">0</dd></div>
+              </dl>
+              <div class="card-actions">
+                <button type="button" class="btn btn-sm btn-secondary" data-restart-proxy="gost">Restart Gost</button>
+              </div>
+            </article>
+          </section>
+
+          <section class="card throughput-card" aria-label="Tunnel throughput">
+            <div class="card-head">
+              <div>
+                <h2>Tunnel Throughput</h2>
+                <p class="muted small">Live 5-second interface sampling (last 5 minutes)</p>
+              </div>
+              <div class="rate-readouts">
+                <span class="rate-chip rx"><span class="swatch"></span>RX <strong id="rate-rx">0 bps</strong></span>
+                <span class="rate-chip tx"><span class="swatch"></span>TX <strong id="rate-tx">0 bps</strong></span>
+                <span class="muted small mono" id="total-transfer">Total: —</span>
+              </div>
+            </div>
+            <svg id="sparkline" class="sparkline" viewBox="0 0 600 110" preserveAspectRatio="none" role="img" aria-label="Tunnel receive and transmit throughput sparkline">
+              <line x1="0" y1="27.5" x2="600" y2="27.5" class="grid-line"></line>
+              <line x1="0" y1="55" x2="600" y2="55" class="grid-line"></line>
+              <line x1="0" y1="82.5" x2="600" y2="82.5" class="grid-line"></line>
+              <polyline id="spark-rx" class="spark-line rx" points=""></polyline>
+              <polyline id="spark-tx" class="spark-line tx" points=""></polyline>
+            </svg>
+          </section>
+
+          <div class="grid-2">
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Connection Target</h2>
+                  <p class="muted small">Switch country, city, or specialty group on demand.</p>
+                </div>
+                <span id="persisted-badge" class="badge badge-neutral" hidden>Persisted</span>
+              </div>
+              <form id="connect-form" class="stack-form">
+                <div class="form-row">
+                  <label class="field">
+                    <span>Country</span>
+                    <select id="sel-country" name="country">
+                      <option value="">Loading…</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>City (optional)</span>
+                    <select id="sel-city" name="city">
+                      <option value="">Any city</option>
+                    </select>
+                  </label>
+                </div>
+                <label class="field">
+                  <span>Specialty Group (optional)</span>
+                  <select id="sel-group" name="group">
+                    <option value="">Standard</option>
+                  </select>
+                </label>
+                <label class="checkbox-row">
+                  <input id="chk-persist" type="checkbox" checked>
+                  <span>Save as default in <code>/config/portal.json</code> (survives container restarts)</span>
+                </label>
+                <div class="form-actions">
+                  <button type="submit" id="btn-connect" class="btn btn-primary">Connect</button>
+                  <button type="button" class="btn btn-secondary" data-restart-proxy="all">Restart All Proxies</button>
+                </div>
+              </form>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Protection &amp; Smart Auto-Update</h2>
+                  <p class="muted small">Security toggles and activity-aware NordVPN updates.</p>
+                </div>
+              </div>
+
+              <div class="toggle-group">
+                <label class="toggle-row">
+                  <span>
+                    <strong>Killswitch</strong>
+                    <small class="muted">Blocks non-whitelisted egress if tunnel drops.</small>
+                  </span>
+                  <input id="tgl-killswitch" type="checkbox" data-vpn-setting="killswitch">
+                </label>
+                <label class="toggle-row">
+                  <span>
+                    <strong>Threat Protection Lite</strong>
+                    <small class="muted">Blocks known malicious domains &amp; trackers.</small>
+                  </span>
+                  <input id="tgl-tpl" type="checkbox" data-vpn-setting="threatprotectionlite">
+                </label>
+                <label class="toggle-row">
+                  <span>
+                    <strong>Obfuscate</strong>
+                    <small class="muted">Hides VPN traffic patterns (OpenVPN only).</small>
+                  </span>
+                  <input id="tgl-obfuscate" type="checkbox" data-vpn-setting="obfuscate">
+                </label>
+              </div>
+
+              <hr class="divider">
+
+              <div class="update-header">
+                <div>
+                  <strong>Smart Auto-Update</strong>
+                  <p id="update-status-text" class="muted small">Checking status…</p>
+                </div>
+                <span id="update-badge" class="badge badge-neutral">—</span>
+              </div>
+
+              <form id="autoupdate-form" class="stack-form">
+                <label class="checkbox-row">
+                  <input id="au-enabled" type="checkbox">
+                  <span>Enable scheduled NordVPN package updates</span>
+                </label>
+                <div class="form-row">
+                  <label class="field">
+                    <span>Window Start</span>
+                    <input id="au-start" type="time" value="03:00">
+                  </label>
+                  <label class="field">
+                    <span>Window End</span>
+                    <input id="au-end" type="time" value="05:00">
+                  </label>
+                </div>
+                <label class="checkbox-row">
+                  <input id="au-postpone" type="checkbox" checked>
+                  <span>Postpone update while streaming or active traffic is detected</span>
+                </label>
+                <div class="form-row">
+                  <label class="field">
+                    <span>Required Idle (min)</span>
+                    <input id="au-idle-min" type="number" min="1" max="60" value="5">
+                  </label>
+                  <label class="field">
+                    <span>Idle Ceiling (kbps)</span>
+                    <input id="au-idle-kbps" type="number" min="8" max="100000" value="128">
+                  </label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary btn-sm">Save Policy</button>
+                  <button type="button" id="btn-check-update" class="btn btn-secondary btn-sm">Check Now</button>
+                  <button type="button" id="btn-apply-update" class="btn btn-danger-outline btn-sm">Update Now</button>
+                </div>
+              </form>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: Diagnostics -->
+      <div id="panel-diagnostics" role="tabpanel" aria-labelledby="tab-diagnostics" hidden="until-found">
+        <div class="panel-inner">
+          <div class="section-bar">
+            <div>
+              <h2>End-to-End Diagnostics</h2>
+              <p id="diag-meta" class="muted small">Run active checks against NordLynx, DNS, IPv6, HTTP (:8118), and SOCKS5 (:1080).</p>
+            </div>
+            <div class="header-actions">
+              <button id="btn-run-diag" type="button" class="btn btn-primary">Run Full Diagnostics</button>
+              <button id="btn-download-diag" type="button" class="btn btn-secondary">Download Redacted JSON</button>
+            </div>
+          </div>
+          <div id="diag-grid" class="grid-2">
+            <div class="card muted">No diagnostic run yet. Click "Run Full Diagnostics" to test all layers.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: Live Logs -->
+      <div id="panel-logs" role="tabpanel" aria-labelledby="tab-logs" hidden="until-found">
+        <div class="panel-inner">
+          <div class="section-bar">
+            <div class="log-controls">
+              <select id="log-source" aria-label="Log source filter">
+                <option value="all">All Sources</option>
+                <option value="vpn">VPN</option>
+                <option value="privoxy">Privoxy</option>
+                <option value="gost">Gost</option>
+                <option value="updater">Updater</option>
+                <option value="portal">Portal</option>
+              </select>
+              <input id="log-search" type="search" placeholder="Search logs…" aria-label="Search logs">
+            </div>
+            <div class="header-actions">
+              <button id="btn-log-pause" type="button" class="btn btn-secondary btn-sm">Pause Stream</button>
+              <button id="btn-log-copy" type="button" class="btn btn-secondary btn-sm">Copy Visible</button>
+            </div>
+          </div>
+          <pre id="log-viewer" class="log-viewer" aria-live="off"></pre>
+        </div>
+      </div>
+
+      <!-- TAB 4: API Keys & Integrations -->
+      <div id="panel-keys" role="tabpanel" aria-labelledby="tab-keys" hidden="until-found">
+        <div class="panel-inner">
+          <div class="grid-2">
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Generate External API Key</h2>
+                  <p class="muted small">Create named tokens for Homepage, Uptime Kuma, Home Assistant, or scripts. Keys are stored hashed (SHA-256) in <code>/config/portal.json</code> and shown only once.</p>
+                </div>
+              </div>
+              <form id="key-create-form" class="stack-form">
+                <label class="field">
+                  <span>Key Label</span>
+                  <input id="key-name" type="text" maxlength="64" placeholder="e.g. Uptime Kuma, Homepage" required>
+                </label>
+                <button type="submit" class="btn btn-primary">Generate API Key</button>
+              </form>
+              <hr class="divider">
+              <label class="toggle-row">
+                <span>
+                  <strong>Require API key for external requests</strong>
+                  <small class="muted">Automatically enabled when your first key is created. <code>/api/v1/health</code> stays open for Docker/K8s probes.</small>
+                </span>
+                <input id="tgl-require-key" type="checkbox">
+              </label>
+            </section>
+
+            <section class="card">
+              <h2>API &amp; Metrics Endpoints</h2>
+              <p class="muted small">Authenticate external calls with <code>X-API-Key: nvpn_...</code> or <code>Authorization: Bearer nvpn_...</code>.</p>
+              <ul class="endpoint-list mono small">
+                <li><span class="badge badge-ok">OPEN</span> GET /api/v1/health</li>
+                <li><span class="badge badge-neutral">AUTH</span> GET /api/v1/status</li>
+                <li><span class="badge badge-neutral">AUTH</span> GET /api/v1/diagnostics</li>
+                <li><span class="badge badge-neutral">AUTH</span> POST /api/v1/diagnostics/run</li>
+                <li><span class="badge badge-neutral">AUTH</span> POST /api/v1/vpn/reconnect</li>
+                <li><span class="badge badge-neutral">AUTH</span> GET /metrics (Prometheus)</li>
+              </ul>
+            </section>
+          </div>
+
+          <section class="card">
+            <div class="card-head">
+              <h2 id="keys-table-caption">Active API Keys</h2>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="keys-table-caption" class="table-wrapper">
+              <table id="keys-table" class="data-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Prefix</th>
+                    <th>Created</th>
+                    <th>Last Used</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="keys-tbody">
+                  <tr><td colspan="5" class="muted">No API keys generated yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Native Modal: Confirm Disconnect -->
+  <dialog id="dlg-disconnect" aria-labelledby="dlg-disconnect-title">
+    <h1 id="dlg-disconnect-title">Disconnect VPN Tunnel?</h1>
+    <p class="muted">This pauses the auto-reconnect watchdog until you reconnect. With Killswitch enabled, proxy traffic will remain blocked rather than leaking over your ISP.</p>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
+      <button value="confirm" class="btn btn-danger">Disconnect</button>
+    </form>
+  </dialog>
+
+  <!-- Native Modal: One-Time API Key Reveal -->
+  <dialog id="dlg-new-key" aria-labelledby="dlg-new-key-title">
+    <h1 id="dlg-new-key-title">Copy Your New API Key</h1>
+    <p class="muted">For security, this token will <strong>not</strong> be shown again. Store it safely.</p>
+    <div class="secret-box">
+      <code id="new-key-value" class="mono"></code>
+      <button type="button" id="btn-copy-new-key" class="btn btn-primary btn-sm">Copy</button>
+    </div>
+    <p class="muted small">Example usage:</p>
+    <pre id="new-key-curl" class="code-sample mono"></pre>
+    <form method="dialog" class="dialog-actions">
+      <button value="close" class="btn btn-secondary" autofocus>Done</button>
+    </form>
+  </dialog>
+
+  <!-- Native Modal: Confirm Revoke Key -->
+  <dialog id="dlg-revoke-key" aria-labelledby="dlg-revoke-title">
+    <h1 id="dlg-revoke-title">Revoke API Key?</h1>
+    <p class="muted">External clients using <strong id="revoke-key-name"></strong> will immediately lose API access.</p>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
+      <button value="revoke" class="btn btn-danger">Revoke Key</button>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -13,11 +13,19 @@ services:
       - NORDVPN_TOKEN=your_token_here
       - CONNECT=Canada
       - NETWORK=192.168.1.0/24 # Change to your local subnet
+      - WEB_PORT=8080
+      # - WEB_USER=admin       # Optional: set both WEB_USER & WEB_PASS to require portal login
+      # - WEB_PASS=changeme
       - AUTO_UPDATE=true
-      # - GROUP=Double_VPN # Optional
+      - AUTO_UPDATE_WINDOW=03:00-05:00
+      - AUTO_UPDATE_IDLE_MINUTES=5
+      - AUTO_UPDATE_IDLE_KBPS=128
+      # - GROUP=Double_VPN     # Optional
+      # - TZ=America/Chicago   # Recommended so AUTO_UPDATE_WINDOW matches local time
     ports:
       - "8118:8118" # HTTP Proxy (Privoxy)
-      - "1080:1080" # SOCKS5 Proxy (Gost)
+      - "1080:1080" # SOCKS5 Proxy (Gost v3 TCP/UDP)
+      - "8080:8080" # Web Portal & Diagnostics API
     volumes:
       - ./config:/config
     restart: unless-stopped

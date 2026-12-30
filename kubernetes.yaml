@@ -27,11 +27,31 @@ spec:
           value: "Canada"
         - name: NETWORK
           value: "192.168.1.0/24"
+        - name: WEB_PORT
+          value: "8080"
+        - name: AUTO_UPDATE_WINDOW
+          value: "03:00-05:00"
         ports:
         - containerPort: 8118
           name: http-proxy
         - containerPort: 1080
           name: socks-proxy
+        - containerPort: 8080
+          name: web-portal
+        livenessProbe:
+          httpGet:
+            path: /api/v1/health
+            port: 8080
+          initialDelaySeconds: 45
+          periodSeconds: 30
+          timeoutSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /api/v1/health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 15
+          timeoutSeconds: 10
         volumeMounts:
         - name: tun-device
           mountPath: /dev/net/tun
@@ -61,4 +81,8 @@ spec:
       port: 1080
       targetPort: 1080
       name: socks
+    - protocol: TCP
+      port: 8080
+      targetPort: 8080
+      name: portal
   type: LoadBalancer

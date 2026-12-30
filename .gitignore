@@ -2,6 +2,11 @@
 docker-compose.override.yml
 .env
 *.har
+config/
+
+# Build & Runtime artifacts
+privoxy/logfile
+portal/nordvpn-portal*
 
 # OS files
 .DS_Store

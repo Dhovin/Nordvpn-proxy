@@ -427,8 +427,8 @@ actionsfile user.action      # User customizations
 #      It is recommended to place any locally adapted filters into a
 #      separate file, such as user.filter.
 #
-#filterfile default.filter
-#filterfile user.filter      # User customizations
+filterfile default.filter
+filterfile user.filter      # User customizations
 #
 #  2.7. logfile
 #  =============

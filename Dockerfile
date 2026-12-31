@@ -23,6 +23,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get update && apt-get install -y --no-install-recommends \
     iproute2 \
     iptables \
+    nftables \
     privoxy \
     dos2unix \
     e2fsprogs \
